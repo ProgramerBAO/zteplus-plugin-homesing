@@ -102,6 +102,7 @@ func TestLibrary(t *testing.T) {
 		}
 	}
 	do(a, "", "import")
+	t.Run("mixed", func(t *testing.T) { exerciseMixed(t, a) })
 	do(Settings{Rules: []Policy{{"demo.example", "custom"}}, Groups: []Pool{{Name: "custom", Nodes: []string{"gone"}}}}, "", "edit")
 	orig := engine
 	do(b, "", "addFeed")

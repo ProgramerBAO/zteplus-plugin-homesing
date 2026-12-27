@@ -29,3 +29,5 @@
 !/v4_test.go
 
 !/diagnostics_test.go
+!/health.go
+!/health_test.go

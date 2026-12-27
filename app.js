@@ -24,21 +24,22 @@ function overview(){
  const [d,u]=points.at(-1)||[0,0],n=s.nodes.filter(x=>x.ms>0).length
  return `<div class="hero"><div class="bar"><b>代理流量　·　最近 60 秒</b>${sync()}</div><h1>↓ ${bytes(d)}/s　<span style="color:#b5cbff;font-size:68%">↑ ${bytes(u)}/s</span></h1>${chart()}<div class="bar sub"><span>本次下载 ${bytes(s.down)}　上传 ${bytes(s.up)}</span><span>运行 ${Math.floor(s.uptime/3600)} 小时 ${Math.floor(s.uptime/60)%60} 分钟</span></div></div>
  <div class="stats">${metric('可选节点',s.nodes.length)}${metric('策略组',s.groups.length)}${metric('活跃连接',s.connections)}${metric('Go 堆内存',bytes(s.heap))}</div>
- <div class="grid"><article><div class="bar"><h3>配置状态</h3><span class="pill">${modes[s.mode]||'未配置'}</span></div>${row('当前状态',s.status)}${row('配置时间',time(s.active))}${row('上次成功检查',time(s.checked))}${row('自动更新',s.mode==='local'?'关闭':s.minutes+' 分钟')}${s.quota?row('套餐',quota()):''}</article><article><div class="bar"><h3>分流策略</h3>${btn('go','查看全部',1)}</div>${s.groups.filter(g=>g.kind==='selector').slice(0,4).map(g=>row(g.name,g.selected)).join('')}${row('手动测速通过',n+' / '+s.nodes.filter(x=>x.ms).length)}</article></div>`
+ <div class="grid"><article><div class="bar"><h3>配置状态</h3><span class="pill">${modes[s.mode]||'未配置'}</span></div>${row('当前状态',s.status)}${row('配置时间',time(s.active))}${row('上次成功检查',time(s.checked))}${row('自动更新',s.mode==='local'?'关闭':s.minutes+' 分钟')}${s.quota?row('套餐',quota()):''}</article><article><div class="bar"><h3>分流策略</h3>${btn('go','查看全部',1)}</div>${s.groups.filter(g=>g.kind==='selector').slice(0,4).map(g=>row(g.name,g.selected)).join('')}${row('出口测速通过',n+' / '+s.nodes.filter(x=>x.ms).length)}</article></div>`
 }
 function quota(){let q={};for(let a of s.quota.split(';')){let [k,v]=a.trim().split('=');q[k]=Number(v)}return(q.total?bytes(Math.max(0,q.total-(q.upload||0)-(q.download||0)))+' 剩余 ':'')+(q.expire?time(q.expire)+' 到期':'')}
 function groups(){
  return `<div class="bar"><h2>策略组</h2>${btn('pool','＋ 新建分组','','primary')}</div><p>手动选择对新连接生效。自建组保留原始成员，缺失节点暂时跳过。无可用成员时停用该组，指向失效目标的自定义域名暂时拒绝，回切后自动恢复。</p>
  ${(s.pools||[]).filter(x=>!s.groups.some(g=>g.name===x.Name)).map(x=>row(x.Name,'已保留 · 暂无可用成员')).join('')}
  ${(s.rules||[]).filter(x=>!['DIRECT','REJECT'].includes(x.Target)&&!s.groups.some(g=>g.name===x.Target)).map(x=>row(x.Domain,'暂时拒绝 · '+x.Target)).join('')}
- <div class="grid">${s.groups.map((g,i)=>`<article><h3>${esc(g.name)}</h3><p>${g.kind==='selector'?'手动选择':'自动优选'} · ${g.members.length} 个候选</p>${g.kind==='selector'?`<div class="row"><select class="grow" aria-label="选择出口" id="sel${i}">${options(g.members,g.selected)}</select>${btn('select','应用',i,'primary')}</div>`:`<b>${esc(g.selected||'等待测速')}</b><details><summary>查看候选</summary>${g.members.map(x=>`<div>${esc(x)}</div>`).join('')}</details>`}${(s.pools||[]).some(x=>x.Name===g.name)?btn('deletePool','移除分组',i):''}</article>`).join('')}</div>`
+ <article><h3>智能优选</h3><p>仅使用手选组内直接列出的代理节点，跳过直连及嵌套组。开启后通过节点轮询 HTTPS 204，连续失败两次才隔离，两次成功恢复。改善至少 100 ms 且达到 20% 才择优，冷却 10 分钟。手选会自动退出托管。</p></article>
+ <div class="grid">${s.groups.map((g,i)=>`<article><h3>${esc(g.name)}</h3><p>${g.kind==='selector'?'手动选择':'自动优选'} · ${g.members.length} 个候选</p>${g.kind==='selector'?`<div class="row"><select class="grow" aria-label="选择出口" id="sel${i}">${options(g.members,g.selected)}</select>${btn('select','应用',i,'primary')}</div>`:`<b>${esc(g.selected||'等待测速')}</b><details><summary>查看候选</summary>${g.members.map(x=>`<div>${esc(x)}</div>`).join('')}</details>`}${g.guard||g.eligible?btn('guard',g.guard?(g.eligible?'关闭优选并恢复原选择':'已暂停 · 关闭优选'):'开启智能优选',i):''}${(s.pools||[]).some(x=>x.Name===g.name)?btn('deletePool','移除分组',i):''}</article>`).join('')}</div>`
 }
 function pool(){return `<article><h2>新建分组</h2><input id="pname" placeholder="分组名称" maxlength="32"><label><input id="auto" type="checkbox" checked> 自动优选</label><div class="members">${s.nodes.map((n,i)=>`<label><input type="checkbox" value="${i}"> ${esc(n.name)}</label>`).join('')}</div><div class="row">${btn('savePool','保存分组','','primary')}${btn('go','取消',1)}</div></article>`}
 function table(head,body){return `<div class="panel scroll"><table><thead><tr>${head.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${body||`<tr><td colspan="${head.length}">暂无记录</td></tr>`}</tbody></table></div>`}
 function nodes(){
  const a=s.nodes.map((n,i)=>({...n,i})).filter(n=>n.name.toLowerCase().includes(filter.toLowerCase()))
  if(order)a.sort((a,b)=>(a.ms>0?a.ms:1e8)-(b.ms>0?b.ms:1e8))
- return table(['节点','协议','HTTPS 204','操作'],a.map(n=>`<tr><td>${esc(n.name)}</td><td>${esc(n.kind)}</td><td><span class="pill ${n.ms<0?'bad':''}">${n.ms>0?n.ms+' ms':n.ms<0?'失败':'未测'}</span></td><td>${btn('probe','测速',n.i)}</td></tr>`).join(''))
+ return table(['节点','协议','健康状态','平滑延迟 / 波动','HTTPS 204','操作'],a.map(n=>`<tr><td>${esc(n.name)}</td><td>${esc(n.kind)}</td><td>${esc(n.health)}<br><small>${esc(time(n.quality.At))} · 连败 ${n.quality.Bad}</small></td><td>${n.quality.Delay?n.quality.Delay+' / '+n.quality.Jitter+' ms':'—'}</td><td><span class="pill ${n.ms<0?'bad':''}">${n.ms>0?n.ms+' ms':n.ms<0?'失败':'未测'}</span></td><td>${btn('probe','测速',n.i)}</td></tr>`).join(''))
 }
 function source(){
  return `<h2>${s.online?'订阅管理':'欢迎使用 HomeSing'}</h2><p>每个在线来源独立更新。备用源在运行目录中校验，不改变当前出口。切换会重载核心，保留手工规则和自建组。仅在可信网络操作。</p>
@@ -88,7 +89,12 @@ document.addEventListener('click',async e=>{
  if(a==='pool'){$('view').innerHTML=pool();return}
  if(a==='sort'){order=!order;render();return}
  if(a==='probe')v.Name=k==='all'?'':s.nodes[i].name
- if(a==='select')v={Name:s.groups[i].name,Member:$('sel'+i).value}
+ if(a==='guard'){
+ const g=s.groups[i]
+ if(!g.guard&&!confirm('允许该组自动测速并改用组内代理节点？可能替换当前直连或地区策略，会消耗少量流量。'))return
+ v={Name:g.name,Member:g.guard?'off':'on',ID:s.scope}
+ }
+ if(a==='select')v={ID:s.scope,Name:s.groups[i].name,Member:$('sel'+i).value}
  if(['switchFeed','editFeed','removeFeed','refreshFeed'].includes(a)){
  const f=s.feeds[i];v={ID:f.id}
  if(a==='editFeed'){v.Label=$('label'+i).value.trim();v.Minutes=Number($('period'+i).value)}
@@ -142,6 +148,7 @@ function dnsPage(){
  <div class="grid">${[['allow','白名单',c.Allow],['deny','黑名单',c.Deny]].map(([id,label,v])=>`<label>${label}<textarea id="${id}" placeholder="每行一个域名，包含子域名" spellcheck="false">${esc((v||[]).join('\n'))}</textarea></label>`).join('')}</div>
  <p>独立过滤优先级为白名单、黑名单、订阅。白名单无法撤销宿主拦截或分流规则中的 REJECT。</p></div>
  <div class="row">${btn('filterApply','保存并应用','','primary')}${btn('filterCancel','还原表单')}<small>切回原生会释放订阅索引，保留表单设置。</small></div></div>
+ <label>筛选最近连接拦截<input id="eventFilter" placeholder="输入设备 IP、域名、协议或规则关键词" maxlength="253"></label>
  <div id="dnsTop">${dnsTop(f)}</div>`
 }
 function dnsStats(f){
@@ -150,12 +157,15 @@ function dnsStats(f){
  <div class="panel"><div class="bar"><b>独立规则更新</b><span class="pill ${/失败|异常/.test(f.message)?'bad':''}">${esc(f.message||(running?'已载入':'未启用'))}</span>${running&&f.rules?btn('filterRefresh','立即更新'):''}</div>
  ${running&&f.rules?row('上次成功 · 每 '+f.config.Hours+' 小时',time(f.updated))+row('去重前 · Anti-AD / AdBlackDomain / 自定义',f.counts.join(' / ')):''}${f.attempt?row('最近操作',time(f.attempt)):''}</div>`
 }
+document.addEventListener('input',e=>{if(e.target.id==='eventFilter'&&dnsState)$('dnsTop').innerHTML=dnsTop(dnsState)})
 function dnsTop(f){
+ const query=($('eventFilter')?.value||'').trim().toLowerCase()
+ const events=(f.events||[]).filter(x=>[x.Peer,x.Host,x.Kind,x.Reason].some(v=>String(v).toLowerCase().includes(query)))
  return `<article><h3>广告过滤诊断</h3>
  <div class="stats">${metric('独立 DNS 拦截',f.dnsDenied)}${metric('连接拦截',f.denied)}${metric('TLS 已识别',f.diag.TLS)}${metric('HTTP 已识别',f.diag.HTTP)}</div>
  ${row('握手超时 / 未识别',f.diag.Timeout+' / '+f.diag.Unknown)}${row('并发已满 / 其他端口',f.diag.Busy+' / '+f.diag.OtherPort)}
  <p>只统计到达插件的请求。以上四类继续原分流。若复测时计数不变，请检查设备 DNS、直连 IP、IPv6 或 QUIC。原生提前拦截也不会计入。</p></article>
- <article><div class="bar"><h3>连接拦截记录</h3><span class="pill">${f.config.Inspect&&f.config.Independent?'开启':'关闭'}</span></div><p>识别 ${f.inspected} 次 · 拦截 ${f.denied} 次。最近 32 条仅保留在内存，不上报设备和域名。</p>${(f.events||[]).map(x=>row(x.Host,x.Kind+' · '+x.Peer+' · '+time(x.At)+' · '+x.Reason)).join('')||'<small>暂无命中</small>'}</article><article><div class="bar"><h3>独立拦截排行</h3>${btn('filterReset','清零统计')}</div><p>仅在内存保留最近 512 次独立拦截，显示前 8 位。查询总数和拦截总数从启动或清零开始累计。</p>${(f.top||[]).map(x=>row(x.Name,x.Hits+' 次')).join('')||'<small>尚无独立拦截记录</small>'}</article>`
+ <article><div class="bar"><h3>连接拦截记录</h3><span class="pill">${f.config.Inspect&&f.config.Independent?'开启':'关闭'}</span></div><p>识别 ${f.inspected} 次 · 拦截 ${f.denied} 次。最近 32 条仅保留在内存，不上报设备和域名。</p>${events.map(x=>row(x.Host,x.Kind+' · '+x.Peer+' · '+time(x.At)+' · '+x.Reason)).join('')||'<small>暂无匹配的连接拦截</small>'}</article><article><div class="bar"><h3>独立拦截排行</h3>${btn('filterReset','清零统计')}</div><p>仅在内存保留最近 512 次独立拦截，显示前 8 位。查询总数和拦截总数从启动或清零开始累计。</p>${(f.top||[]).map(x=>row(x.Name,x.Hits+' 次')).join('')||'<small>尚无独立拦截记录</small>'}</article>`
 }
 async function dnsAction(a){
  if(a==='filterTest'){

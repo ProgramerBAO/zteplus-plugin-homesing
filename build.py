@@ -4,7 +4,7 @@ import argparse, hashlib, json, lzma, os, shutil, subprocess, tarfile, tempfile
 root=Path(__file__).resolve().parent
 commit="dd41fd809165ededc39f55d8017713cc7a223b30"
 tags="with_quic,with_utls,http2legacy"
-files=[root/n for n in ("core.go","profiles.go","service.go","web.go","filter.go","summary.go","library.go","inspect.go")]
+files=[root/n for n in ("core.go","profiles.go","service.go","web.go","filter.go","summary.go","library.go","inspect.go","health.go")]
 p=argparse.ArgumentParser()
 for flag in ("sing","rpkg","key","pub","out"):
     p.add_argument("--"+flag,type=Path,required=True)

@@ -240,6 +240,7 @@ func start(dir string, prefs Settings) error {
 	engine = b
 	activeHistory = hist
 	restoreChoices(prefs)
+	loadGuards(prefs)
 	return nil
 }
 func probe(o adapter.Outbound) bool {

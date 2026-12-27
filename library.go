@@ -229,7 +229,11 @@ func manage(p Settings, cmd, id string, label string, minutes int, in Feed) erro
 			mu.Lock()
 			delete(checks, id)
 			mu.Unlock()
-			if err := os.Remove(choicePath(Settings{Mode: f.Mode, URL: f.URL, Source: f.Source})); err != nil && !os.IsNotExist(err) {
+			target := Settings{Mode: f.Mode, URL: f.URL, Source: f.Source}
+			if err := os.Remove(guardFile(target)); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+			if err := os.Remove(choicePath(target)); err != nil && !os.IsNotExist(err) {
 				return err
 			}
 			return os.RemoveAll(cacheDir(f))

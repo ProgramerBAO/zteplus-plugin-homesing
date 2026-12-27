@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -73,11 +74,26 @@ var boot = time.Now()
 var results = map[string]int{}
 var probing bool
 
-func measure(tag string) bool {
+func measure(tag string, auto bool) bool {
 	if !operation.TryLock() {
 		return false
 	}
 	mu.Lock()
+	if auto {
+		now := time.Now().Unix()
+		// Give foreground sync priority over a new background probe.
+		if prefs.feed().remote() && now+20 >= checked+int64(prefs.Minutes)*60 && (checks[prefs.feed().id()].At == 0 || now+20 >= checks[prefs.feed().id()].At+300) {
+			mu.Unlock()
+			operation.Unlock()
+			return false
+		}
+		tag = dueProbe(now)
+		if tag == "" {
+			mu.Unlock()
+			operation.Unlock()
+			return false
+		}
+	}
 	var list []adapter.Outbound
 	if engine != nil {
 		for _, o := range engine.Outbound().Outbounds() {
@@ -110,12 +126,18 @@ func measure(tag string) bool {
 				}
 				mu.Lock()
 				results[o.Tag()] = v
+				health[o.Tag()] = health[o.Tag()].record(v, time.Now().Unix())
 				mu.Unlock()
 			}()
 		}
 		wg.Wait()
 		mu.Lock()
 		probing = false
+		rebalance(time.Now().Unix())
+		if auto {
+			mu.Unlock()
+			return
+		}
 		history = append([]string{time.Now().UTC().Format("15:04:05") + "  出口测试完成"}, history...)
 		if len(history) > 24 {
 			history = history[:24]
@@ -138,9 +160,16 @@ func snapshot(w http.ResponseWriter) {
 				if x := g.Selected("tcp"); x != nil {
 					sel = x.Tag()
 				}
-				groups = append(groups, obj{"name": o.Tag(), "kind": o.Type(), "members": g.All(), "selected": sel})
+				eligible := false
+				if selGroup, ok := o.(*group.Selector); ok {
+					tags := candidates(selGroup)
+					eligible = len(tags) >= 2
+				}
+				_, guarded := guards[o.Tag()]
+				groups = append(groups, obj{"eligible": eligible, "guard": guarded, "name": o.Tag(), "kind": o.Type(), "members": g.All(), "selected": sel})
 			} else if o.Type() != "direct" {
-				nodes = append(nodes, obj{"name": o.Tag(), "kind": o.Type(), "ms": results[o.Tag()]})
+				q := health[o.Tag()]
+				nodes = append(nodes, obj{"health": q.state(time.Now().Unix()), "quality": q, "name": o.Tag(), "kind": o.Type(), "ms": results[o.Tag()]})
 			}
 		}
 	}
@@ -167,7 +196,7 @@ func snapshot(w http.ResponseWriter) {
 	}
 	var prev Settings
 	hasPrev := load(filepath.Join(other(), "settings.json"), &prev) == nil
-	json.NewEncoder(w).Encode(obj{"feeds": library(prefs), "mode": prefs.Mode, "quota": prefs.Quota, "minutes": prefs.Minutes, "rules": prefs.Rules, "pools": prefs.Groups, "active": active, "checked": checked, "status": state, "nodes": nodes, "groups": groups, "live": live, "connections": num, "total": count.Load(), "up": up.Load(), "down": down.Load(), "heap": stats.HeapAlloc, "uptime": int(time.Since(boot).Seconds()), "busy": probing, "history": history, "rollback": hasPrev, "online": engine != nil && last != "", "dns": len(info.DNS.Rules), "routes": len(info.Route.Rules), "sets": info.Route.RuleSet})
+	json.NewEncoder(w).Encode(obj{"scope": prefs.feed().id(), "feeds": library(prefs), "mode": prefs.Mode, "quota": prefs.Quota, "minutes": prefs.Minutes, "rules": prefs.Rules, "pools": prefs.Groups, "active": active, "checked": checked, "status": state, "nodes": nodes, "groups": groups, "live": live, "connections": num, "total": count.Load(), "up": up.Load(), "down": down.Load(), "heap": stats.HeapAlloc, "uptime": int(time.Since(boot).Seconds()), "busy": probing, "history": history, "rollback": hasPrev, "online": engine != nil && last != "", "dns": len(info.DNS.Rules), "routes": len(info.Route.Rules), "sets": info.Route.RuleSet})
 }
 func ui(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -219,15 +248,38 @@ func ui(w http.ResponseWriter, r *http.Request) {
 		snapshot(w)
 		return
 	case "probe":
-		if !measure(q.Name) {
+		if !measure(q.Name, false) {
 			err = invalid
 		}
+	case "guard":
+		mu.Lock()
+		if q.ID != prefs.feed().id() || (q.Member != "on" && q.Member != "off") {
+			err = invalid
+		} else {
+			old := guards[q.Name]
+			err = setGuard(q.Name, q.Member == "on")
+			if err == nil && q.Member == "off" && old != "" {
+				o, _ := engine.Outbound().Outbound(q.Name)
+				if !o.(*group.Selector).SelectOutbound(old) {
+					note("智能优选已关闭，原成员已移除，保留当前选择")
+				}
+			}
+		}
+		mu.Unlock()
 	case "select":
 		mu.Lock()
 		err = invalid
-		if engine != nil {
+		if engine != nil && q.ID == prefs.feed().id() {
 			o, _ := engine.Outbound().Outbound(q.Name)
-			if g, ok := o.(*group.Selector); ok && g.SelectOutbound(q.Member) {
+			if g, ok := o.(*group.Selector); ok && slices.Contains(g.All(), q.Member) {
+				if _, enabled := guards[q.Name]; enabled && setGuard(q.Name, false) != nil {
+					mu.Unlock()
+					break
+				}
+				if !g.SelectOutbound(q.Member) {
+					mu.Unlock()
+					break
+				}
 				choices[q.Name] = q.Member
 				err = put(choicePath(prefs), choices)
 			}

@@ -482,6 +482,7 @@ func main() {
 		os.Exit(2)
 	}
 	go report()
+	go watchGroups()
 	server := http.Server{Addr: "127.0.0.1:" + port, Handler: http.HandlerFunc(ui), ReadTimeout: 12 * time.Second, IdleTimeout: 20 * time.Second, MaxHeaderBytes: 16384}
 	go func() {
 		if server.ListenAndServe() != nil {
