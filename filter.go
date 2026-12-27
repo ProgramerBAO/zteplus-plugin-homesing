@@ -52,6 +52,7 @@ var filterLock sync.Mutex
 var filterStats = struct {
 	sync.Mutex
 	seen, blocked, inspected, denied uint64
+	diag                             inspectionStats
 	events                           []hitEvent
 	recent                           [512]string
 	pos                              int
@@ -437,6 +438,7 @@ func filterStatus(reset bool) obj {
 	filterStats.Lock()
 	defer filterStats.Unlock()
 	if reset {
+		filterStats.diag = inspectionStats{}
 		filterStats.pos = 0
 		filterStats.inspected = 0
 		filterStats.denied = 0
@@ -469,7 +471,7 @@ func filterStatus(reset bool) obj {
 	c := f.Config
 	has := c.Custom != ""
 	c.Custom = ""
-	return obj{"events": filterStats.events, "inspected": filterStats.inspected, "denied": filterStats.denied, "config": c, "custom": has, "seen": filterStats.seen, "blocked": filterStats.blocked, "top": top[:min(8, len(top))], "rules": len(f.keys), "counts": f.Counts, "updated": f.Updated, "message": filterStats.message, "attempt": filterStats.attempt}
+	return obj{"diag": filterStats.diag, "dnsDenied": filterStats.blocked - filterStats.denied, "events": filterStats.events, "inspected": filterStats.inspected, "denied": filterStats.denied, "config": c, "custom": has, "seen": filterStats.seen, "blocked": filterStats.blocked, "top": top[:min(8, len(top))], "rules": len(f.keys), "counts": f.Counts, "updated": f.Updated, "message": filterStats.message, "attempt": filterStats.attempt}
 }
 
 // Wrap only the loopback DNS inbound. Outbound node resolution and the

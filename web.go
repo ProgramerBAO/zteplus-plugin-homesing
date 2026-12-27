@@ -229,7 +229,7 @@ func ui(w http.ResponseWriter, r *http.Request) {
 			o, _ := engine.Outbound().Outbound(q.Name)
 			if g, ok := o.(*group.Selector); ok && g.SelectOutbound(q.Member) {
 				choices[q.Name] = q.Member
-				err = put(filepath.Join(data, "choices.json"), choices)
+				err = put(choicePath(prefs), choices)
 			}
 		}
 		mu.Unlock()

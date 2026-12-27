@@ -48,7 +48,12 @@ func load(f string, v any) error {
 	}
 	return json.Unmarshal(b, v)
 }
-func restoreChoices() {
+func choicePath(p Settings) string { return filepath.Join(data, "choices-"+p.feed().scope()+".json") }
+func restoreChoices(p Settings) {
+	choices = map[string]string{}
+	if load(choicePath(p), &choices) != nil || choices == nil {
+		choices = map[string]string{}
+	}
 	for k, v := range choices {
 		o, _ := engine.Outbound().Outbound(k)
 		if g, ok := o.(*group.Selector); ok {
@@ -171,6 +176,7 @@ func update(p Settings, raw []byte, action string) (err error) {
 			return e
 		}
 		v.Others = book.Others
+		v.Floor = book.Floor
 		if put(filepath.Join(dir, "settings.json"), v) != nil {
 			return invalid
 		}
@@ -185,6 +191,16 @@ func update(p Settings, raw []byte, action string) (err error) {
 			return invalid
 		}
 		p = prior
+		defer func() {
+			mu.Lock()
+			defer mu.Unlock()
+			id := prior.feed().id()
+			if err != nil {
+				checks[id] = feedCheck{At: time.Now().Unix()}
+			} else {
+				delete(checks, id)
+			}
+		}()
 	}
 	if action == "edit" {
 		if len(p.Groups) > 16 || len(p.Rules) > 256 {
@@ -364,12 +380,28 @@ func update(p Settings, raw []byte, action string) (err error) {
 	test.Close()
 	mu.Lock()
 	defer mu.Unlock()
-	if os.RemoveAll(dir) != nil || os.Rename(temp, dir) != nil {
+	// Keep the previous rollback slot until both start and pointer commit succeed.
+	backup := dir + ".previous"
+	if err := os.RemoveAll(backup); err != nil {
+		return invalid
+	}
+	moved := os.Rename(dir, backup)
+	if moved != nil && !os.IsNotExist(moved) {
+		return invalid
+	}
+	if os.Rename(temp, dir) != nil {
+		if moved == nil && os.Rename(backup, dir) != nil {
+			return errors.New("历史槽恢复失败")
+		}
 		return errors.New("无法提交配置")
 	}
 	if e := activate(dir, p, stamp); e != nil {
+		if os.Rename(dir, temp) != nil || (moved == nil && os.Rename(backup, dir) != nil) {
+			return errors.New("应用失败，历史槽恢复异常")
+		}
 		return e
 	}
+	_ = os.RemoveAll(backup)
 	if action != "edit" {
 		checked = now
 		if cached != "" {
@@ -412,7 +444,7 @@ func main() {
 		}
 	}
 	initFilter()
-	load(filepath.Join(data, "choices.json"), &choices)
+
 	var cur string
 	load(filepath.Join(data, "active.json"), &cur)
 	paths := []string{"a", "b"}
@@ -421,7 +453,22 @@ func main() {
 	}
 	for _, n := range paths {
 		dir := filepath.Join(data, n)
+		// A crash before the pointer commit must not promote an uncommitted candidate.
+		if cur != "" && n != cur {
+			if _, e := os.Stat(dir + ".previous"); e == nil {
+				if os.RemoveAll(dir) != nil || os.Rename(dir+".previous", dir) != nil {
+					continue
+				}
+			}
+		}
 		p, t, e := slot(dir)
+		// Migrate the legacy global choices only for the configured boot slot.
+		if e == nil && n == cur {
+			legacy := filepath.Join(data, "choices.json")
+			if _, err := os.Stat(choicePath(p)); os.IsNotExist(err) {
+				_ = os.Rename(legacy, choicePath(p))
+			}
+		}
 		if e == nil && start(dir, p) == nil {
 			prefs = p
 			last = dir

@@ -39,17 +39,45 @@ func (c *replay) Read(b []byte) (int, error) {
 	return c.Conn.Read(b)
 }
 
+// Sniffers may replace transport errors with parse errors. Record the raw read.
+type watchedRead struct {
+	io.Reader
+	timedOut bool
+}
+
+func (r *watchedRead) Read(b []byte) (int, error) {
+	n, err := r.Reader.Read(b)
+	var e net.Error
+	if errors.As(err, &e) && e.Timeout() {
+		r.timedOut = true
+	}
+	return n, err
+}
+
+type inspectionStats struct{ HTTP, TLS, Timeout, Unknown, Busy, OtherPort uint64 }
+
+func missed(timeout bool) {
+	filterStats.Lock()
+	defer filterStats.Unlock()
+	if timeout {
+		filterStats.diag.Timeout++
+	} else {
+		filterStats.diag.Unknown++
+	}
+}
+
 var readers = make(chan struct{}, 24)
 
 // Inspect a bounded copy only. Never override the original fake-IP destination.
 // Partial, unknown and slow handshakes must preserve every byte for sing-box.
 func inspectHost(ctx context.Context, c net.Conn, port uint16) (net.Conn, string) {
 	if c.SetReadDeadline(time.Now().Add(300*time.Millisecond)) != nil {
+		missed(false)
 		return c, ""
 	}
 	defer c.SetReadDeadline(time.Time{})
 	var buf bytes.Buffer
-	reader := io.TeeReader(io.LimitReader(c, 16384), &buf)
+	reader := &watchedRead{Reader: io.TeeReader(io.LimitReader(c, 16384), &buf)}
 	var m adapter.InboundContext
 	var err error
 	if port == 443 {
@@ -63,18 +91,32 @@ func inspectHost(ctx context.Context, c net.Conn, port uint16) (net.Conn, string
 	if buf.Len() > 0 {
 		c = &replay{c, bytes.NewReader(buf.Bytes())}
 	}
-	return c, cleanName(m.Domain)
+	host := cleanName(m.Domain)
+	if host == "" {
+		missed(reader.timedOut)
+	}
+	return c, host
 }
 func (r inspectRouter) RouteConnectionEx(ctx context.Context, c net.Conn, m adapter.InboundContext, done N.CloseHandlerFunc) {
 	f := current.Load()
 	port := m.Destination.Port
-	if f == nil || !f.Config.Independent || !f.Config.Inspect || (port != 443 && port != 80) {
+	if f == nil || !f.Config.Independent || !f.Config.Inspect {
+		r.Router.RouteConnectionEx(ctx, c, m, done)
+		return
+	}
+	if port != 443 && port != 80 {
+		filterStats.Lock()
+		filterStats.diag.OtherPort++
+		filterStats.Unlock()
 		r.Router.RouteConnectionEx(ctx, c, m, done)
 		return
 	}
 	select {
 	case readers <- struct{}{}:
 	default:
+		filterStats.Lock()
+		filterStats.diag.Busy++
+		filterStats.Unlock()
 		r.Router.RouteConnectionEx(ctx, c, m, done)
 		return
 	}
@@ -85,6 +127,11 @@ func (r inspectRouter) RouteConnectionEx(ctx context.Context, c net.Conn, m adap
 			why, hit := current.Load().lookup(host)
 			filterStats.Lock()
 			filterStats.inspected++
+			if port == 443 {
+				filterStats.diag.TLS++
+			} else {
+				filterStats.diag.HTTP++
+			}
 			if hit {
 				filterStats.denied++
 				filterStats.blocked++

@@ -42,8 +42,8 @@ function nodes(){
 }
 function source(){
  return `<h2>${s.online?'订阅管理':'欢迎使用 HomeSing'}</h2><p>每个在线来源独立更新。备用源在运行目录中校验，不改变当前出口。切换会重载核心，保留手工规则和自建组。仅在可信网络操作。</p>
- <div class="grid">${s.feeds.map((f,i)=>`<article><div class="bar"><span class="pill ${f.failed?'bad':''}">${f.active?'● 使用中':f.failed?'更新失败':'备用'}</span><small>${esc(modes[f.mode])} · 每 ${f.minutes} 分钟</small></div>
- <h3>${esc(f.name)}</h3><small>最近检查　${esc(time(f.checked))}</small>
+ <div class="grid">${s.feeds.map((f,i)=>`<article><div class="bar"><span class="pill ${f.failed?'bad':''}">${f.failed?(f.active?'使用中 · 更新失败':'更新失败'):f.active?'● 使用中':'备用'}</span><small>${esc(modes[f.mode])} · 每 ${f.minutes} 分钟</small></div>
+ <h3>${esc(f.name)}</h3><small>最近检查　${esc(time(f.checked))}<br>预计下次　${f.next>Date.now()/1000?esc(time(f.next)):"等待调度"}</small>
  <details><summary>名称与更新周期</summary><label>显示名称<input id="label${i}" maxlength="32" value="${esc(f.name)}"></label><label>间隔 · 分钟<input id="period${i}" type="number" min="15" max="1440" value="${f.minutes}"></label>${btn('editFeed','保存设置',i)}</details>
  <div class="row">${f.active?sync():btn('switchFeed','切换使用',i,'primary')+btn('refreshFeed','立即更新',i)+btn('removeFeed','移除',i)}</div></article>`).join('')}</div>
  <h3>添加来源</h3><p>本地文件仅作为当前配置，不进入在线订阅库。切换前请保留本地原文件。</p>
@@ -151,7 +151,11 @@ function dnsStats(f){
  ${running&&f.rules?row('上次成功 · 每 '+f.config.Hours+' 小时',time(f.updated))+row('去重前 · Anti-AD / AdBlackDomain / 自定义',f.counts.join(' / ')):''}${f.attempt?row('最近操作',time(f.attempt)):''}</div>`
 }
 function dnsTop(f){
- return `<article><div class="bar"><h3>连接拦截记录</h3><span class="pill">${f.config.Inspect&&f.config.Independent?'开启':'关闭'}</span></div><p>识别 ${f.inspected} 次 · 拦截 ${f.denied} 次。最近 32 条仅保留在内存，不上报设备和域名。</p>${(f.events||[]).map(x=>row(x.Host,x.Kind+' · '+x.Peer+' · '+time(x.At)+' · '+x.Reason)).join('')||'<small>暂无命中</small>'}</article><article><div class="bar"><h3>独立拦截排行</h3>${btn('filterReset','清零统计')}</div><p>仅在内存保留最近 512 次独立拦截，显示前 8 位。查询总数和拦截总数从启动或清零开始累计。</p>${(f.top||[]).map(x=>row(x.Name,x.Hits+' 次')).join('')||'<small>尚无独立拦截记录</small>'}</article>`
+ return `<article><h3>广告过滤诊断</h3>
+ <div class="stats">${metric('独立 DNS 拦截',f.dnsDenied)}${metric('连接拦截',f.denied)}${metric('TLS 已识别',f.diag.TLS)}${metric('HTTP 已识别',f.diag.HTTP)}</div>
+ ${row('握手超时 / 未识别',f.diag.Timeout+' / '+f.diag.Unknown)}${row('并发已满 / 其他端口',f.diag.Busy+' / '+f.diag.OtherPort)}
+ <p>只统计到达插件的请求。以上四类继续原分流。若复测时计数不变，请检查设备 DNS、直连 IP、IPv6 或 QUIC。原生提前拦截也不会计入。</p></article>
+ <article><div class="bar"><h3>连接拦截记录</h3><span class="pill">${f.config.Inspect&&f.config.Independent?'开启':'关闭'}</span></div><p>识别 ${f.inspected} 次 · 拦截 ${f.denied} 次。最近 32 条仅保留在内存，不上报设备和域名。</p>${(f.events||[]).map(x=>row(x.Host,x.Kind+' · '+x.Peer+' · '+time(x.At)+' · '+x.Reason)).join('')||'<small>暂无命中</small>'}</article><article><div class="bar"><h3>独立拦截排行</h3>${btn('filterReset','清零统计')}</div><p>仅在内存保留最近 512 次独立拦截，显示前 8 位。查询总数和拦截总数从启动或清零开始累计。</p>${(f.top||[]).map(x=>row(x.Name,x.Hits+' 次')).join('')||'<small>尚无独立拦截记录</small>'}</article>`
 }
 async function dnsAction(a){
  if(a==='filterTest'){

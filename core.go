@@ -218,7 +218,7 @@ func create(dir string, prefs Settings, hist *urltest.HistoryStorage) (instance 
 		a := r.(map[string]any)
 		a["path"] = filepath.Join(dir, filepath.Base(a["path"].(string)))
 	}
-	cfg["experimental"] = map[string]any{"cache_file": map[string]any{"enabled": true, "store_fakeip": true, "path": filepath.Join(run, "cache.db")}}
+	cfg["experimental"] = map[string]any{"cache_file": map[string]any{"enabled": true, "store_fakeip": true, "cache_id": prefs.feed().scope(), "path": filepath.Join(run, "cache.db")}}
 	b, _ = json.Marshal(cfg)
 	opts, e := sj.UnmarshalExtendedContext[option.Options](ctx, b)
 	if e != nil {
@@ -239,7 +239,7 @@ func start(dir string, prefs Settings) error {
 	}
 	engine = b
 	activeHistory = hist
-	restoreChoices()
+	restoreChoices(prefs)
 	return nil
 }
 func probe(o adapter.Outbound) bool {

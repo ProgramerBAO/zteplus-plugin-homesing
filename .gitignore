@@ -27,3 +27,5 @@
 !/library.go
 !/inspect.go
 !/v4_test.go
+
+!/diagnostics_test.go

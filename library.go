@@ -21,6 +21,11 @@ func (p Settings) feed() Feed { return Feed{p.Label, p.Mode, p.URL, p.Source, p.
 func (f Feed) id() string {
 	return digest([]byte(csrf + "\x00" + f.Mode + "\x00" + f.URL + "\x00" + f.Source.Root + "\x00" + f.Source.Key))[:24]
 }
+
+// Stable across restarts. Unlike the UI id this never leaves the router.
+func (f Feed) scope() string {
+	return digest([]byte(f.Mode + "\x00" + f.URL + "\x00" + f.Source.Root + "\x00" + f.Source.Key))
+}
 func (f Feed) remote() bool { return f.Mode == "gist" || f.Mode == "url" }
 func (f Feed) name() string {
 	if f.Label != "" {
@@ -54,7 +59,11 @@ func library(p Settings) []obj {
 		if i == 0 {
 			ts = checked
 		}
-		items = append(items, obj{"id": f.id(), "name": f.name(), "mode": f.Mode, "minutes": f.Minutes, "active": i == 0, "checked": ts, "failed": i != 0 && v.At > v.OK})
+		next := ts + int64(f.Minutes)*60
+		if v.At > v.OK {
+			next = max(next, v.At+300)
+		}
+		items = append(items, obj{"next": next, "id": f.id(), "name": f.name(), "mode": f.Mode, "minutes": f.Minutes, "active": i == 0, "checked": ts, "failed": v.At > v.OK})
 	}
 	return items
 }
@@ -220,6 +229,9 @@ func manage(p Settings, cmd, id string, label string, minutes int, in Feed) erro
 			mu.Lock()
 			delete(checks, id)
 			mu.Unlock()
+			if err := os.Remove(choicePath(Settings{Mode: f.Mode, URL: f.URL, Source: f.Source})); err != nil && !os.IsNotExist(err) {
+				return err
+			}
 			return os.RemoveAll(cacheDir(f))
 		case "refreshFeed":
 			return refreshFeed(f)
