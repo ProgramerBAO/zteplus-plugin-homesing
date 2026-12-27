@@ -22,6 +22,9 @@ import (
 
 type obj = map[string]any
 type Settings struct {
+	Label     string
+	Floor     int64
+	Others    []Feed
 	Mode, URL string
 	Source    Source
 	Minutes   int
@@ -280,15 +283,22 @@ func customize(c obj, p Settings) error {
 			nodes[tag] = true
 		}
 	}
+	missing := map[string]bool{}
 	for _, g := range p.Groups {
-		if g.Name == "REJECT" || tags[g.Name] || g.Name == "" || len(g.Name) > 64 || len(g.Nodes) == 0 || len(g.Nodes) > 128 {
+		if g.Name == "REJECT" || tags[g.Name] || missing[g.Name] || g.Name == "" || len(g.Name) > 64 || len(g.Nodes) == 0 || len(g.Nodes) > 128 {
 			return invalid
 		}
+		var available []string
 		for _, n := range g.Nodes {
-			if !nodes[n] {
-				return errors.New("分组引用失效")
+			if nodes[n] {
+				available = append(available, n)
 			}
 		}
+		if len(available) == 0 {
+			missing[g.Name] = true
+			continue
+		}
+		g.Nodes = available
 		t := obj{"tag": g.Name, "type": "selector", "outbounds": g.Nodes}
 		if g.Auto {
 			t["type"] = "urltest"
@@ -311,13 +321,11 @@ func customize(c obj, p Settings) error {
 			ds = append(ds, obj{"domain_suffix": x.Domain, "server": "host"})
 			continue
 		}
-		if x.Target == "REJECT" {
+		if x.Target == "REJECT" || missing[x.Target] || !tags[x.Target] {
 			ds = append(ds, obj{"domain_suffix": x.Domain, "action": "reject"})
 			continue
 		}
-		if !tags[x.Target] {
-			return invalid
-		}
+
 		z := emptyAnswer()
 		z["domain_suffix"] = x.Domain
 		ds = append(ds, obj{"domain_suffix": x.Domain, "query_type": "A", "server": "fake", "rewrite_ttl": 30}, z)

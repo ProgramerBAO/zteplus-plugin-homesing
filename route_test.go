@@ -6,6 +6,7 @@ import (
 	M "github.com/sagernet/sing/common/metadata"
 	"net"
 	"net/http"
+	"os"
 
 	"testing"
 	"time"
@@ -43,12 +44,19 @@ func resolver(t *testing.T, addr string) {
 }
 func testRedirect(t *testing.T) {
 	// URLTest selects its initial winners asynchronously.
-	time.Sleep(6 * time.Second)
+	before := current.Load()
+	defer current.Store(before)
+	current.Store(&filterState{Config: FilterConfig{Independent: true, Inspect: true}})
+	time.Sleep(8 * time.Second)
 	res := net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
 		return net.Dial(network, "127.0.0.1:1168")
 	}}
 	var prev string
-	for _, host := range []string{"www.gstatic.com", "cp.cloudflare.com"} {
+	second := "cp.cloudflare.com"
+	if os.Getenv("HS_ALT_204") == "1" {
+		second = "www.google.com"
+	}
+	for _, host := range []string{"www.gstatic.com", second} {
 		a, e := res.LookupIP(context.Background(), "ip4", host)
 		if e != nil || len(a) != 1 || a[0].To4() == nil || a[0].To4()[0] != 198 || a[0].To4()[1] != 19 {
 			t.Fatal("fake DNS")
@@ -61,7 +69,7 @@ func testRedirect(t *testing.T) {
 		client := http.Client{Timeout: 17 * time.Second, Transport: &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, n, addr string) (net.Conn, error) {
 			c, s := net.Pipe()
 			md := adapter.InboundContext{Inbound: "tcp-in", InboundType: "redirect", Source: M.ParseSocksaddr("192.0.2.10:43210"), Destination: M.ParseSocksaddr(ip + ":443")}
-			go engine.Router().RouteConnectionEx(context.Background(), s, md, func(err error) { s.Close() })
+			go (inspectRouter{engine.Router()}).RouteConnectionEx(context.Background(), s, md, func(err error) { s.Close() })
 			return c, nil
 		}}}
 		r, e := client.Get("https://" + host + "/generate_204")

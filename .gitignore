@@ -23,3 +23,7 @@
 !/monitoring/*.md
 !/monitoring/dashboard.json
 !/monitoring/prometheus.yml
+
+!/library.go
+!/inspect.go
+!/v4_test.go

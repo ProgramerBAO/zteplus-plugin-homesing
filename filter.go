@@ -35,10 +35,10 @@ import (
 )
 
 type FilterConfig struct {
-	Independent, Anti, Black, Forget bool
-	Custom                           string
-	Hours                            int
-	Allow, Deny                      []string
+	Independent, Anti, Black, Forget, Inspect bool
+	Custom                                    string
+	Hours                                     int
+	Allow, Deny                               []string
 }
 type filterState struct {
 	Config  FilterConfig
@@ -51,11 +51,12 @@ var current atomic.Pointer[filterState]
 var filterLock sync.Mutex
 var filterStats = struct {
 	sync.Mutex
-	seen, blocked uint64
-	recent        [512]string
-	pos           int
-	message       string
-	attempt       int64
+	seen, blocked, inspected, denied uint64
+	events                           []hitEvent
+	recent                           [512]string
+	pos                              int
+	message                          string
+	attempt                          int64
 }{}
 
 const antiURL = "https://raw.githubusercontent.com/privacy-protection-tools/anti-AD/master/anti-ad-clash.yaml"
@@ -437,6 +438,9 @@ func filterStatus(reset bool) obj {
 	defer filterStats.Unlock()
 	if reset {
 		filterStats.pos = 0
+		filterStats.inspected = 0
+		filterStats.denied = 0
+		filterStats.events = nil
 		filterStats.recent = [512]string{}
 		filterStats.seen = 0
 		filterStats.blocked = 0
@@ -465,7 +469,7 @@ func filterStatus(reset bool) obj {
 	c := f.Config
 	has := c.Custom != ""
 	c.Custom = ""
-	return obj{"config": c, "custom": has, "seen": filterStats.seen, "blocked": filterStats.blocked, "top": top[:min(8, len(top))], "rules": len(f.keys), "counts": f.Counts, "updated": f.Updated, "message": filterStats.message, "attempt": filterStats.attempt}
+	return obj{"events": filterStats.events, "inspected": filterStats.inspected, "denied": filterStats.denied, "config": c, "custom": has, "seen": filterStats.seen, "blocked": filterStats.blocked, "top": top[:min(8, len(top))], "rules": len(f.keys), "counts": f.Counts, "updated": f.Updated, "message": filterStats.message, "attempt": filterStats.attempt}
 }
 
 // Wrap only the loopback DNS inbound. Outbound node resolution and the

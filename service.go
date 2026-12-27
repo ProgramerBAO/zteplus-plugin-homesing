@@ -132,6 +132,16 @@ func update(p Settings, raw []byte, action string) (err error) {
 	prior := prefs
 	floor := active
 	mu.Unlock()
+	var cached string
+	switch action {
+	case "addFeed", "editFeed", "removeFeed", "refreshFeed":
+		return manage(prior, action, string(raw), p.Label, p.Minutes, p.feed())
+	case "switchFeed":
+		p, cached, err = switchFeed(prior, string(raw))
+		if err != nil {
+			return err
+		}
+	}
 	if action == "rollback" {
 		v, t, e := slot(dir)
 		if e != nil {
@@ -139,7 +149,36 @@ func update(p Settings, raw []byte, action string) (err error) {
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		return activate(dir, v, t)
+		// Roll back the base and overlay together, but never resurrect removed backup feeds.
+		if v.feed().id() != prior.feed().id() && v.feed().remote() {
+			found := false
+			for _, f := range prior.Others {
+				if f.id() == v.feed().id() {
+					found = true
+					v.Label = f.Label
+					v.Minutes = f.Minutes
+				}
+			}
+			if !found {
+				return errors.New("历史来源已移除，请重新导入")
+			}
+		} else if v.feed().remote() {
+			v.Label = prior.Label
+			v.Minutes = prior.Minutes
+		}
+		book, e := carry(v, prior, active)
+		if e != nil {
+			return e
+		}
+		v.Others = book.Others
+		if put(filepath.Join(dir, "settings.json"), v) != nil {
+			return invalid
+		}
+		if e := activate(dir, v, t); e != nil {
+			return e
+		}
+		checked = 0
+		return nil
 	}
 	if action == "sync" {
 		if prior.Mode != "gist" && prior.Mode != "url" {
@@ -158,12 +197,14 @@ func update(p Settings, raw []byte, action string) (err error) {
 	if p.Minutes < 15 || p.Minutes > 1440 {
 		return invalid
 	}
-	if action == "import" {
-		p.Rules = nil
-		p.Groups = nil
+	if action == "import" || action == "switchFeed" {
+		p, err = carry(p, prior, floor)
+		if err != nil {
+			return err
+		}
 	}
 	payload, _ := json.Marshal(p)
-	if len(payload) > 96<<10 {
+	if len(payload) > 144<<10 {
 		return invalid
 	}
 	temp := filepath.Join(data, "pending")
@@ -173,7 +214,10 @@ func update(p Settings, raw []byte, action string) (err error) {
 	defer os.RemoveAll(temp)
 	now := time.Now().Unix()
 	stamp := now
-	if action == "edit" {
+	if action == "edit" || cached != "" {
+		if cached != "" {
+			old = cached
+		}
 		if old == "" {
 			return invalid
 		}
@@ -187,6 +231,15 @@ func update(p Settings, raw []byte, action string) (err error) {
 			}
 		}
 		stamp = floor
+		if cached != "" {
+			stamp = p.Floor
+			if p.Mode == "gist" {
+				m, e := p.Source.stage(temp, false, 0, "")
+				if e != nil || m.Time != stamp {
+					return invalid
+				}
+			}
+		}
 	} else if p.Mode == "gist" {
 		if !validateSource(p.Source) {
 			return errors.New("请检查 Gist 目录和签名公钥")
@@ -219,13 +272,17 @@ func update(p Settings, raw []byte, action string) (err error) {
 		if e != nil {
 			return errors.New("签名、时间或下载校验失败")
 		}
+		if m.Time < p.Floor {
+			return errors.New("签名版本早于历史版本")
+		}
 		if m.Time == floor {
 			mu.Lock()
 			defer mu.Unlock()
 			checked = now
-			if p.Minutes != prefs.Minutes {
+			if p.Minutes != prefs.Minutes || p.Label != prefs.Label {
 				q := prefs
 				q.Minutes = p.Minutes
+				q.Label = p.Label
 				if put(filepath.Join(old, "settings.json"), q) != nil {
 					return invalid
 				}
@@ -310,10 +367,18 @@ func update(p Settings, raw []byte, action string) (err error) {
 	if os.RemoveAll(dir) != nil || os.Rename(temp, dir) != nil {
 		return errors.New("无法提交配置")
 	}
+	if e := activate(dir, p, stamp); e != nil {
+		return e
+	}
 	if action != "edit" {
 		checked = now
+		if cached != "" {
+			checked = checks[p.feed().id()].OK
+		}
+		delete(checks, p.feed().id())
+		_ = os.RemoveAll(cacheDir(p.feed()))
 	}
-	return activate(dir, p, stamp)
+	return nil
 }
 func bootstrap() error {
 	dir := filepath.Join(run, "setup")
@@ -338,6 +403,13 @@ func main() {
 	port := os.Getenv("RPKG_ADMIN_PORT")
 	if data == "" || run == "" || upstream == "" || port == "" {
 		os.Exit(1)
+	}
+	// Session keys change at restart. Remove only our ephemeral backup cache.
+	entries, _ := os.ReadDir(run)
+	for _, e := range entries {
+		if e.IsDir() && strings.HasPrefix(e.Name(), "feed-") && (len(e.Name()) == 29 || e.Name() == "feed-pending" || strings.HasSuffix(e.Name(), ".old")) {
+			_ = os.RemoveAll(filepath.Join(run, e.Name()))
+		}
 	}
 	initFilter()
 	load(filepath.Join(data, "choices.json"), &choices)
@@ -377,7 +449,11 @@ func main() {
 			mu.RLock()
 			now := time.Now().Unix()
 			due := (prefs.Mode == "gist" || prefs.Mode == "url") && now >= retry && now-checked >= int64(60*prefs.Minutes)
+			next := dueFeed(now)
 			mu.RUnlock()
+			if !due && next != "" {
+				_ = update(Settings{}, []byte(next), "refreshFeed")
+			}
 			if due {
 				if update(Settings{}, nil, "sync") != nil {
 					retry = now + 300

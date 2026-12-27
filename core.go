@@ -25,7 +25,7 @@ import (
 	"github.com/sagernet/sing-box/protocol/direct"
 	"github.com/sagernet/sing-box/protocol/group"
 	"github.com/sagernet/sing-box/protocol/hysteria2"
-	"github.com/sagernet/sing-box/protocol/redirect"
+
 	"github.com/sagernet/sing-box/protocol/shadowsocks"
 	"github.com/sagernet/sing-box/protocol/trojan"
 	"github.com/sagernet/sing-box/protocol/vless"
@@ -165,7 +165,7 @@ func create(dir string, prefs Settings, hist *urltest.HistoryStorage) (instance 
 	}()
 	i := inbound.NewRegistry()
 	inbound.Register(i, "direct", newEntry)
-	redirect.RegisterRedirect(i)
+	inbound.Register(i, "redirect", inspectedRedirect)
 	o := outbound.NewRegistry()
 	direct.RegisterOutbound(o)
 	group.RegisterSelector(o)

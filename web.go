@@ -167,7 +167,7 @@ func snapshot(w http.ResponseWriter) {
 	}
 	var prev Settings
 	hasPrev := load(filepath.Join(other(), "settings.json"), &prev) == nil
-	json.NewEncoder(w).Encode(obj{"mode": prefs.Mode, "quota": prefs.Quota, "minutes": prefs.Minutes, "rules": prefs.Rules, "pools": prefs.Groups, "active": active, "checked": checked, "status": state, "nodes": nodes, "groups": groups, "live": live, "connections": num, "total": count.Load(), "up": up.Load(), "down": down.Load(), "heap": stats.HeapAlloc, "uptime": int(time.Since(boot).Seconds()), "busy": probing, "history": history, "rollback": hasPrev, "online": engine != nil && last != "", "dns": len(info.DNS.Rules), "routes": len(info.Route.Rules), "sets": info.Route.RuleSet})
+	json.NewEncoder(w).Encode(obj{"feeds": library(prefs), "mode": prefs.Mode, "quota": prefs.Quota, "minutes": prefs.Minutes, "rules": prefs.Rules, "pools": prefs.Groups, "active": active, "checked": checked, "status": state, "nodes": nodes, "groups": groups, "live": live, "connections": num, "total": count.Load(), "up": up.Load(), "down": down.Load(), "heap": stats.HeapAlloc, "uptime": int(time.Since(boot).Seconds()), "busy": probing, "history": history, "rollback": hasPrev, "online": engine != nil && last != "", "dns": len(info.DNS.Rules), "routes": len(info.Route.Rules), "sets": info.Route.RuleSet})
 }
 func ui(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -187,12 +187,12 @@ func ui(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var q struct {
-		Filter                                     FilterConfig
-		CSRF, Action, Mode, URL, Raw, Name, Member string
-		Minutes                                    int
-		Source                                     Source
-		Rules                                      []Policy
-		Groups                                     []Pool
+		Filter                                                FilterConfig
+		ID, Label, CSRF, Action, Mode, URL, Raw, Name, Member string
+		Minutes                                               int
+		Source                                                Source
+		Rules                                                 []Policy
+		Groups                                                []Pool
 	}
 	if r.Method != "POST" || json.NewDecoder(http.MaxBytesReader(w, r.Body, 700<<10)).Decode(&q) != nil || q.CSRF != csrf {
 		http.Error(w, "denied", 403)
@@ -233,8 +233,11 @@ func ui(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		mu.Unlock()
-	case "sync", "edit", "rollback", "import":
-		p := Settings{Mode: q.Mode, Minutes: q.Minutes, Rules: q.Rules, Groups: q.Groups}
+	case "sync", "edit", "rollback", "import", "addFeed", "editFeed", "removeFeed", "refreshFeed", "switchFeed":
+		if strings.HasSuffix(q.Action, "Feed") {
+			q.Raw = q.ID
+		}
+		p := Settings{Label: strings.TrimSpace(q.Label), Mode: q.Mode, Minutes: q.Minutes, Rules: q.Rules, Groups: q.Groups}
 		if p.Mode == "gist" {
 			p.Source = q.Source
 		}
