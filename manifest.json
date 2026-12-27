@@ -1,0 +1,30 @@
+{
+  "format": 1,
+  "id": "homesing",
+  "name": "HomeSing · 智能分流",
+  "version": "0.2.0",
+  "revision": 3,
+  "author": "HomeSing",
+  "description": "原生 sing-box 分流，支持订阅、签名配置与策略测速。首次使用请先导入配置。仅处理合成地址的 IPv4 TCP。",
+  "kind": "service",
+  "arch": "arm64",
+  "entry": "bin/homesing",
+  "restart": "on_failure",
+  "memory_mb": 112,
+  "cpu_affinity": "non_cpu0",
+  "privileged": false,
+  "network": {
+    "dns_port": 1168,
+    "redirect_tcp_port": 17968,
+    "redirect_cidrs": [
+      "198.19.0.0/16"
+    ]
+  },
+  "web_ui": {
+    "port": 9189,
+    "path": "/",
+    "mount": "menu",
+    "title": "HomeSing · 智能分流"
+  },
+  "entry_mode": "xz_runtime"
+}

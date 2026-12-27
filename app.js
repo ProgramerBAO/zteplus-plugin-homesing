@@ -1,0 +1,107 @@
+'use strict'
+const $=id=>document.getElementById(id),esc=x=>String(x??'').replace(/[&<>"']/g,k=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[k]))
+const tabs=['总览','策略组','节点测速','配置来源','分流规则','连接','运行记录']
+let s,tab=0,mode='gist',timer,pending=false,prev,points=[],order=false,filter='',draft
+const time=t=>t?new Date(t*1000).toLocaleString('zh-CN',{hour12:false}):'暂无记录'
+function bytes(x){let i=0;while(x>=1024&&i<3){x/=1024;i++}return x.toFixed(i?1:0)+' '+['B','KiB','MiB','GiB'][i]}
+function msg(t){clearTimeout(timer);$('toast').hidden=false;$('toast').textContent=t;timer=setTimeout(()=>$('toast').hidden=true,4300)}
+async function request(Action,args={}){
+ const res=await fetch('./',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({...args,Action,CSRF:document.querySelector('meta[name=hs]').content})})
+ if(!res.ok)throw Error('会话已失效或服务重启，请刷新页面')
+ const x=await res.json();if(x.error)throw Error(x.error);return x
+}
+const btn=(act,text,i='',cls='')=>`<button class="${cls}" data-act="${act}" data-i="${i}">${esc(text)}</button>`
+const options=(a,v)=>a.map(x=>`<option ${x===v?'selected':''}>${esc(x)}</option>`).join('')
+const row=(k,v)=>`<div class="bar list"><span class="muted">${esc(k)}</span><b>${esc(v)}</b></div>`
+const metric=(k,v)=>`<article><small>${k}</small><div class="big">${v}</div></article>`
+const modes={gist:'签名 Gist',url:'在线订阅',local:'本地导入'}
+const sync=()=>s.mode&&s.mode!=='local'?btn('sync','立即同步'):''
+function chart(){
+ const peak=Math.max(1024,...points.flat())
+ return `<svg viewBox="0 0 720 92" preserveAspectRatio="none" aria-label="最近一分钟代理流量"><path d="M0 12H720 M0 48H720 M0 86H720" stroke="#ffffff28" stroke-dasharray="3 4"/>${['#47e8c3','#9bbaff'].map((c,j)=>`<polyline fill="none" stroke="${c}" stroke-width="2.5" vector-effect="non-scaling-stroke" points="${points.map((x,i)=>`${720-24*(points.length-1-i)},${86-80*x[j]/peak}`).join(' ')}"/>`).join('')}</svg>`
+}
+function overview(){
+ const [d,u]=points.at(-1)||[0,0],n=s.nodes.filter(x=>x.ms>0).length
+ return `<div class="hero"><div class="bar"><b>代理流量　·　最近 60 秒</b>${sync()}</div><h1>↓ ${bytes(d)}/s　<span style="color:#b5cbff;font-size:68%">↑ ${bytes(u)}/s</span></h1>${chart()}<div class="bar sub"><span>本次下载 ${bytes(s.down)}　上传 ${bytes(s.up)}</span><span>运行 ${Math.floor(s.uptime/3600)} 小时 ${Math.floor(s.uptime/60)%60} 分钟</span></div></div>
+ <div class="stats">${metric('可选节点',s.nodes.length)}${metric('策略组',s.groups.length)}${metric('活跃连接',s.connections)}${metric('Go 堆内存',bytes(s.heap))}</div>
+ <div class="grid"><article><div class="bar"><h3>配置状态</h3><span class="pill">${modes[s.mode]||'未配置'}</span></div>${row('当前状态',s.status)}${row('配置时间',time(s.active))}${row('上次成功检查',time(s.checked))}${row('自动更新',s.mode==='local'?'关闭':s.minutes+' 分钟')}${s.quota?row('套餐',quota()):''}</article><article><div class="bar"><h3>分流策略</h3>${btn('go','查看全部',1)}</div>${s.groups.filter(g=>g.kind==='selector').slice(0,4).map(g=>row(g.name,g.selected)).join('')}${row('手动测速通过',n+' / '+s.nodes.filter(x=>x.ms).length)}</article></div>`
+}
+function quota(){let q={};for(let a of s.quota.split(';')){let [k,v]=a.trim().split('=');q[k]=Number(v)}return(q.total?bytes(Math.max(0,q.total-(q.upload||0)-(q.download||0)))+' 剩余 ':'')+(q.expire?time(q.expire)+' 到期':'')}
+function groups(){
+ return `<div class="bar"><h2>策略组</h2>${btn('pool','＋ 新建分组','','primary')}</div><p>手动选择对新连接生效。自建组在分流规则中指定使用。</p>
+ <div class="grid">${s.groups.map((g,i)=>`<article><h3>${esc(g.name)}</h3><p>${g.kind==='selector'?'手动选择':'自动优选'} · ${g.members.length} 个候选</p>${g.kind==='selector'?`<div class="row"><select class="grow" aria-label="选择出口" id="sel${i}">${options(g.members,g.selected)}</select>${btn('select','应用',i,'primary')}</div>`:`<b>${esc(g.selected||'等待测速')}</b><details><summary>查看候选</summary>${g.members.map(x=>`<div>${esc(x)}</div>`).join('')}</details>`}${(s.pools||[]).some(x=>x.Name===g.name)?btn('deletePool','移除分组',i):''}</article>`).join('')}</div>`
+}
+function pool(){return `<article><h2>新建分组</h2><input id="pname" placeholder="分组名称" maxlength="32"><label><input id="auto" type="checkbox" checked> 自动优选</label><div class="members">${s.nodes.map((n,i)=>`<label><input type="checkbox" value="${i}"> ${esc(n.name)}</label>`).join('')}</div><div class="row">${btn('savePool','保存分组','','primary')}${btn('go','取消',1)}</div></article>`}
+function table(head,body){return `<div class="panel scroll"><table><thead><tr>${head.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${body||`<tr><td colspan="${head.length}">暂无记录</td></tr>`}</tbody></table></div>`}
+function nodes(){
+ const a=s.nodes.map((n,i)=>({...n,i})).filter(n=>n.name.toLowerCase().includes(filter.toLowerCase()))
+ if(order)a.sort((a,b)=>(a.ms>0?a.ms:1e8)-(b.ms>0?b.ms:1e8))
+ return table(['节点','协议','HTTPS 204','操作'],a.map(n=>`<tr><td>${esc(n.name)}</td><td>${esc(n.kind)}</td><td><span class="pill ${n.ms<0?'bad':''}">${n.ms>0?n.ms+' ms':n.ms<0?'失败':'未测'}</span></td><td>${btn('probe','测速',n.i)}</td></tr>`).join(''))
+}
+function source(){
+ return `<h2>${s.online?'配置来源':'欢迎使用 HomeSing'}</h2><p>导入信息保存在路由器。导入会替换基础配置和自建规则，请先备份。只在可信局域网中操作。</p>
+ <article><div class="row">${Object.keys(modes).map(k=>btn('mode',modes[k],k,mode===k?'primary':'')).join('')}</div>
+ ${mode==='gist'?`<label>导入私有 source.json<input type="file" id="sourceFile" accept=".json"></label><p>或填写 Gist 原始目录与 Ed25519 验签公钥。只接受可信发布者生成的 HomeSing 签名包。</p><label>原始目录<input type="password" id="root" autocomplete="off" placeholder="https://gist.githubusercontent.com/…/raw/"></label><label>验签公钥<input id="key" placeholder="Base64 公钥"></label>`:mode==='url'?`<label>订阅链接<input type="password" id="url" autocomplete="off" placeholder="HTTPS · 不跟随重定向"></label>`:`<label>选择节点文件<input type="file" id="rawFile"></label><textarea id="raw" placeholder="粘贴 Clash YAML、sing-box JSON 或节点分享链接"></textarea>`}
+ ${mode!=='gist'?'<p>仅导入兼容节点，自动去重并创建策略组。基础国内后缀直连，其余代理。不会执行订阅的脚本或监听配置。</p>':'<p>签名配置可定义核心行为，切勿导入来源不明的公钥。</p>'}
+ ${mode!=='local'?`<label>更新周期（分钟）<input type="number" id="minutes" min="15" max="1440" value="${s.minutes||30}"></label>`:''}
+ <div class="row">${btn('import','校验并应用','','primary')}${sync()}${s.rollback?btn('rollback','恢复上一版'):''}</div></article>`
+}
+function rules(){
+ return `<div class="bar"><h2>分流规则</h2>${btn('add','＋ 添加规则')}</div><p>按顺序匹配域名后缀，优先于基础规则，节点解析保留直连。已载入 ${s.dns} 条基础 DNS 规则和 ${s.routes} 条路由规则。</p>
+ <article>${draft.map((r,i)=>`<div class="row list"><input class="grow" id="domain${i}" placeholder="example.org" value="${esc(r.Domain)}"><select class="grow" id="target${i}">${options(['DIRECT','REJECT',...s.groups.map(g=>g.name)],r.Target)}</select>${i?btn('up','上移',i):''}${btn('remove','删除',i)}</div>`).join('')||'<p>当前使用基础配置，没有本地覆盖。</p>'}<div class="row">${btn('save','保存并应用','','primary')}${btn('export','导出覆盖规则')}</div>
+ <details><summary>高级 · 规则 JSON</summary><textarea id="json">${esc(JSON.stringify(draft,null,2))}</textarea>${btn('parse','载入编辑器')}</details></article><div class="panel"><h3>基础规则集</h3><div class="row">${(s.sets||[]).map(o=>`<span class="pill">${esc(o.Tag)}</span>`).join('')||'当前使用内置后缀列表'}</div></div>`
+}
+function readRules(){return draft.map((r,i)=>({Domain:$('domain'+i).value.trim().toLowerCase(),Target:$('target'+i).value}))}
+function render(){
+ $('nav').innerHTML=tabs.map((x,i)=>btn('go',x,i,tab===i?'active':'')).join('')
+ $('view').innerHTML=[
+ overview,groups,()=>`<div class="bar"><h2>出口测速</h2>${btn('probe',s.busy?'测速中…':'全部测速','all','primary')}</div><p>经每条代理发起 HTTPS 请求，包含握手时间。最多并发 3 条，会消耗少量套餐流量。</p><div class="row"><input class="grow" id="filter" value="${esc(filter)}" placeholder="搜索节点">${btn('sort',order?'恢复顺序':'延迟排序')}</div><div id="nodes">${nodes()}</div>`,
+ source,rules,()=>`<h2>实时连接</h2><p>仅显示本插件处理中的 TCP 连接，最多 80 条。累计 ${s.total} 条。</p>`+table(['设备','目标','策略','下载','上传'],s.live.map(f=>`<tr><td>${esc(f.src)}</td><td>${esc(f.host)}</td><td>${esc(f.via)}</td><td>${bytes(f.down)}</td><td>${bytes(f.up)}</td></tr>`).join('')),
+ ()=>`<h2>运行记录</h2><p>最近 24 条管理事件 · UTC · 仅内存保存</p><article>${(s.history||[]).map(x=>`<div class="list">${esc(x)}</div>`).join('')}</article>`
+ ][tab]()
+}
+async function poll(full=false){
+ const x=await request('status'),t=Date.now()
+ if(prev&&t-prev.t>800){points.push([Math.max(0,(x.down-prev.d)*1000/(t-prev.t)),Math.max(0,(x.up-prev.u)*1000/(t-prev.t))]);points=points.slice(-31)}
+ prev={t,d:x.down,u:x.up}
+ if(!s){tab=x.online?0:3;mode=x.mode||'gist';full=true}
+ s=x;$('badge').textContent=s.online?'●  核心运行中':'等待导入';$('badge').className='pill'+(s.online?'':' bad')
+ if(full){draft=s.rules||[];render()}else if([0,5,6].includes(tab))render();else if(tab===2&&$('nodes')){$('nodes').innerHTML=nodes();document.querySelector('[data-i="all"]').textContent=s.busy?'测速中…':'全部测速'}
+}
+document.addEventListener('input',e=>{if(e.target.id==='filter'){filter=e.target.value;$('nodes').innerHTML=nodes()}})
+document.addEventListener('click',async e=>{
+ let b=e.target.closest('button');if(!b||pending)return
+ const a=b.dataset.act,k=b.dataset.i,i=Number(k);let cmd=a,v={}
+ try{
+ if(a==='go'){tab=i;draft=s.rules||[];render();return}
+ if(a==='mode'){mode=k;render();return}
+ if(a==='pool'){$('view').innerHTML=pool();return}
+ if(a==='sort'){order=!order;render();return}
+ if(a==='probe')v.Name=k==='all'?'':s.nodes[i].name
+ if(a==='select')v={Name:s.groups[i].name,Member:$('sel'+i).value}
+ if(a==='import'){
+ v={Mode:mode,Minutes:Number($('minutes')?.value||30)}
+ if(mode==='gist'){let f=$('sourceFile').files[0];let src=f?JSON.parse(await f.text()):{Root:$('root').value.trim(),Key:$('key').value.trim()};v.Source={Root:src.Root,Key:src.Key}}
+ if(mode==='url')v.URL=$('url').value.trim()
+ if(mode==='local'){let f=$('rawFile').files[0];v.Raw=f?await f.text():$('raw').value}
+ }
+ if(tab===4){draft=readRules()
+ if(a==='parse'){let x=JSON.parse($('json').value);if(!Array.isArray(x)||x.length>256||!x.every(r=>typeof r.Domain==='string'&&typeof r.Target==='string'))throw Error('规则格式不正确');draft=x}
+ if(a==='add')draft.push({Domain:'',Target:'DIRECT'})
+ if(a==='up')[draft[i-1],draft[i]]=[draft[i],draft[i-1]]
+ if(a==='remove')draft.splice(i,1)
+ if(a==='export'){let link=document.createElement('a');link.href=URL.createObjectURL(new Blob([JSON.stringify(draft,null,2)]));link.download='rules.json';link.click();URL.revokeObjectURL(link.href);return}
+ if(a!=='save'){render();return}}
+ if(['save','savePool','deletePool'].includes(a)){
+ cmd='edit';v={Rules:tab===4?draft:s.rules,Groups:[...(s.pools||[])]}
+ if(a==='savePool')v.Groups.push({Name:$('pname').value.trim(),Auto:$('auto').checked,Nodes:[...document.querySelectorAll('.members input:checked')].map(x=>s.nodes[x.value].name)})
+ if(a==='deletePool')v.Groups=v.Groups.filter(g=>g.Name!==s.groups[i].name)
+ }
+ pending=true;b.disabled=true;msg('正在处理…');await request(cmd,v)
+ if(cmd==='import'||cmd==='rollback')tab=0
+ await poll(true);msg(cmd==='probe'?'已开始测试':'操作完成')
+ }catch(err){msg(err instanceof SyntaxError?'配置格式不正确':err.message)}finally{pending=false;b.disabled=false}
+})
+async function tick(){try{if(!pending&&!document.hidden)await poll()}catch(e){$('badge').textContent='暂时离线';msg(e.message)}finally{setTimeout(tick,2000)}}
+tick()
+

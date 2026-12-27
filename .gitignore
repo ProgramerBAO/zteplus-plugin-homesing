@@ -1,0 +1,16 @@
+*
+!/.gitignore
+!/README.md
+!/LICENSE
+!/COPYING
+!/RELEASE.md
+!/manifest.json
+!/index.html
+!/app.js
+!/core.go
+!/web.go
+!/service.go
+!/profiles.go
+!/integration_test.go
+!/route_test.go
+!/build.py
