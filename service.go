@@ -300,7 +300,7 @@ func update(p Settings, raw []byte, action string) (err error) {
 	if put(filepath.Join(temp, "settings.json"), p) != nil {
 		return errors.New("设置写入失败")
 	}
-	test, e := create(temp, p)
+	test, e := create(temp, p, nil)
 	if e != nil {
 		return errors.New("配置预检失败，请检查分组与规则")
 	}
@@ -362,6 +362,7 @@ func main() {
 		fmt.Println("setup failed")
 		os.Exit(2)
 	}
+	go report()
 	server := http.Server{Addr: "127.0.0.1:" + port, Handler: http.HandlerFunc(ui), ReadTimeout: 12 * time.Second, IdleTimeout: 20 * time.Second, MaxHeaderBytes: 16384}
 	go func() {
 		if server.ListenAndServe() != nil {

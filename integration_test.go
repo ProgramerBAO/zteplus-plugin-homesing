@@ -125,6 +125,11 @@ func TestLifecycle(t *testing.T) {
 		}
 
 	}
+	summary, _ := json.Marshal(observe(time.Now()))
+	if !bytes.Contains(summary, []byte("download_bytes")) || bytes.Contains(summary, []byte("example.org")) || bytes.Contains(summary, []byte("fake-test-only")) {
+		t.Fatal("summary")
+	}
+	t.Log(string(summary))
 	testFilterWire(t)
 	c, e := net.Dial("udp", "127.0.0.1:1168")
 	if e != nil {

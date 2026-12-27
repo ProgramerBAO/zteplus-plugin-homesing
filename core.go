@@ -17,6 +17,7 @@ import (
 	"github.com/sagernet/sing-box/adapter/inbound"
 	"github.com/sagernet/sing-box/adapter/outbound"
 	"github.com/sagernet/sing-box/adapter/service"
+	"github.com/sagernet/sing-box/common/urltest"
 	"github.com/sagernet/sing-box/dns"
 	"github.com/sagernet/sing-box/dns/transport"
 	"github.com/sagernet/sing-box/dns/transport/fakeip"
@@ -30,6 +31,7 @@ import (
 	"github.com/sagernet/sing-box/protocol/vless"
 	sj "github.com/sagernet/sing/common/json"
 	M "github.com/sagernet/sing/common/metadata"
+	svc "github.com/sagernet/sing/service"
 
 	"io"
 	"net"
@@ -154,7 +156,7 @@ func (src Source) stage(dir string, online bool, floor int64, cache string) (Met
 	}
 	return m, e
 }
-func create(dir string, prefs Settings) (instance *box.Box, err error) {
+func create(dir string, prefs Settings, hist *urltest.HistoryStorage) (instance *box.Box, err error) {
 	defer func() {
 		if recover() != nil {
 			instance = nil
@@ -176,6 +178,9 @@ func create(dir string, prefs Settings) (instance *box.Box, err error) {
 	transport.RegisterUDP(d)
 	fakeip.RegisterTransport(d)
 	ctx := box.Context(context.Background(), i, o, endpoint.NewRegistry(), d, service.NewRegistry(), certificate.NewRegistry())
+	if hist != nil {
+		ctx = svc.ContextWithPtr(ctx, hist)
+	}
 	b, e := os.ReadFile(filepath.Join(dir, "HomeSing.json"))
 	if e != nil {
 		return nil, e
@@ -222,7 +227,8 @@ func create(dir string, prefs Settings) (instance *box.Box, err error) {
 	return box.New(box.Options{Context: ctx, Options: opts})
 }
 func start(dir string, prefs Settings) error {
-	b, e := create(dir, prefs)
+	hist := urltest.NewHistoryStorage()
+	b, e := create(dir, prefs, hist)
 	if e != nil {
 		return e
 	}
@@ -232,6 +238,7 @@ func start(dir string, prefs Settings) error {
 		return e
 	}
 	engine = b
+	activeHistory = hist
 	restoreChoices()
 	return nil
 }

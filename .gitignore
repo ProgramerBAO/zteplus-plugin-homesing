@@ -16,3 +16,10 @@
 !/build.py
 !/filter.go
 !/filter_test.go
+
+!/summary.go
+!/monitoring/
+!/monitoring/*.py
+!/monitoring/*.md
+!/monitoring/dashboard.json
+!/monitoring/prometheus.yml

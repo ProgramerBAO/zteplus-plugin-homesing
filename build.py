@@ -4,7 +4,7 @@ import argparse, hashlib, json, lzma, os, shutil, subprocess, tarfile, tempfile
 root=Path(__file__).resolve().parent
 commit="dd41fd809165ededc39f55d8017713cc7a223b30"
 tags="with_quic,with_utls,http2legacy"
-files=[root/n for n in ("core.go","profiles.go","service.go","web.go","filter.go")]
+files=[root/n for n in ("core.go","profiles.go","service.go","web.go","filter.go","summary.go")]
 p=argparse.ArgumentParser()
 for flag in ("sing","rpkg","key","pub","out"):
     p.add_argument("--"+flag,type=Path,required=True)
@@ -38,4 +38,3 @@ with tempfile.TemporaryDirectory() as t:
 if pub.stat().st_size>256:raise SystemExit("Oversized public key")
 shutil.copyfile(pub,out/"homesing.pub")
 (out/"SHA256SUMS.txt").write_text("".join(hashlib.sha256(f.read_bytes()).hexdigest()+"  "+f.name+"\n" for f in (dst,out/"homesing.pub")),encoding="ascii")
-
