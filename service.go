@@ -339,6 +339,7 @@ func main() {
 	if data == "" || run == "" || upstream == "" || port == "" {
 		os.Exit(1)
 	}
+	initFilter()
 	load(filepath.Join(data, "choices.json"), &choices)
 	var cur string
 	load(filepath.Join(data, "active.json"), &cur)

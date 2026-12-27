@@ -61,20 +61,7 @@ func subscription(raw string) ([]byte, string, error) {
 	if e != nil || u.Scheme != "https" || u.User != nil || u.Hostname() == "" || len(raw) > 4096 {
 		return nil, "", invalid
 	}
-	t := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, n, a string) (net.Conn, error) {
-		h, p, _ := net.SplitHostPort(a)
-		ips, _ := net.DefaultResolver.LookupNetIP(ctx, "ip", h)
-		for _, ip := range ips {
-			if public(ip) {
-				d := net.Dialer{Timeout: 6 * time.Second}
-				c, e := d.DialContext(ctx, n, net.JoinHostPort(ip.String(), p))
-				if e == nil {
-					return c, nil
-				}
-			}
-		}
-		return nil, invalid
-	}}
+	t := publicTransport()
 	c := http.Client{Transport: t, CheckRedirect: client.CheckRedirect, Timeout: 24 * time.Second}
 	req, _ := http.NewRequest("GET", raw, nil)
 	req.Header.Set("User-Agent", "Clash.Meta HomeSing/0.2")
@@ -359,4 +346,21 @@ func customize(c obj, p Settings) error {
 		}
 	}
 	return nil
+}
+
+func publicTransport() *http.Transport {
+	return &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, n, a string) (net.Conn, error) {
+		h, p, _ := net.SplitHostPort(a)
+		ips, _ := net.DefaultResolver.LookupNetIP(ctx, "ip", h)
+		for _, ip := range ips {
+			if public(ip) {
+				d := net.Dialer{Timeout: 6 * time.Second}
+				c, e := d.DialContext(ctx, n, net.JoinHostPort(ip.String(), p))
+				if e == nil {
+					return c, nil
+				}
+			}
+		}
+		return nil, invalid
+	}}
 }

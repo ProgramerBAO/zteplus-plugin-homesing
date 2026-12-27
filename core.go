@@ -162,7 +162,7 @@ func create(dir string, prefs Settings) (instance *box.Box, err error) {
 		}
 	}()
 	i := inbound.NewRegistry()
-	direct.RegisterInbound(i)
+	inbound.Register(i, "direct", newEntry)
 	redirect.RegisterRedirect(i)
 	o := outbound.NewRegistry()
 	direct.RegisterOutbound(o)

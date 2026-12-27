@@ -1,6 +1,6 @@
 'use strict'
 const $=id=>document.getElementById(id),esc=x=>String(x??'').replace(/[&<>"']/g,k=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[k]))
-const tabs=['总览','策略组','节点测速','配置来源','分流规则','连接','运行记录']
+const tabs=['总览','策略组','节点测速','配置来源','分流规则','连接','运行记录','DNS 与广告过滤']
 let s,tab=0,mode='gist',timer,pending=false,prev,points=[],order=false,filter='',draft
 const time=t=>t?new Date(t*1000).toLocaleString('zh-CN',{hour12:false}):'暂无记录'
 function bytes(x){let i=0;while(x>=1024&&i<3){x/=1024;i++}return x.toFixed(i?1:0)+' '+['B','KiB','MiB','GiB'][i]}
@@ -58,7 +58,7 @@ function render(){
  overview,groups,()=>`<div class="bar"><h2>出口测速</h2>${btn('probe',s.busy?'测速中…':'全部测速','all','primary')}</div><p>经每条代理发起 HTTPS 请求，包含握手时间。最多并发 3 条，会消耗少量套餐流量。</p><div class="row"><input class="grow" id="filter" value="${esc(filter)}" placeholder="搜索节点">${btn('sort',order?'恢复顺序':'延迟排序')}</div><div id="nodes">${nodes()}</div>`,
  source,rules,()=>`<h2>实时连接</h2><p>仅显示本插件处理中的 TCP 连接，最多 80 条。累计 ${s.total} 条。</p>`+table(['设备','目标','策略','下载','上传'],s.live.map(f=>`<tr><td>${esc(f.src)}</td><td>${esc(f.host)}</td><td>${esc(f.via)}</td><td>${bytes(f.down)}</td><td>${bytes(f.up)}</td></tr>`).join('')),
  ()=>`<h2>运行记录</h2><p>最近 24 条管理事件 · UTC · 仅内存保存</p><article>${(s.history||[]).map(x=>`<div class="list">${esc(x)}</div>`).join('')}</article>`
- ][tab]()
+ ,dnsPage][tab]()
 }
 async function poll(full=false){
  const x=await request('status'),t=Date.now()
@@ -66,6 +66,7 @@ async function poll(full=false){
  prev={t,d:x.down,u:x.up}
  if(!s){tab=x.online?0:3;mode=x.mode||'gist';full=true}
  s=x;$('badge').textContent=s.online?'●  核心运行中':'等待导入';$('badge').className='pill'+(s.online?'':' bad')
+ if(tab===7&&!full&&!pending){await refreshDNS();return}
  if(full){draft=s.rules||[];render()}else if([0,5,6].includes(tab))render();else if(tab===2&&$('nodes')){$('nodes').innerHTML=nodes();document.querySelector('[data-i="all"]').textContent=s.busy?'测速中…':'全部测速'}
 }
 document.addEventListener('input',e=>{if(e.target.id==='filter'){filter=e.target.value;$('nodes').innerHTML=nodes()}})
@@ -73,7 +74,8 @@ document.addEventListener('click',async e=>{
  let b=e.target.closest('button');if(!b||pending)return
  const a=b.dataset.act,k=b.dataset.i,i=Number(k);let cmd=a,v={}
  try{
- if(a==='go'){tab=i;draft=s.rules||[];render();return}
+ if(a==='go'){if(i===7)dnsState=await request('filterStatus');tab=i;draft=s.rules||[];render();return}
+ if(tab===7){pending=true;b.disabled=true;await dnsAction(a);return}
  if(a==='mode'){mode=k;render();return}
  if(a==='pool'){$('view').innerHTML=pool();return}
  if(a==='sort'){order=!order;render();return}
@@ -102,6 +104,71 @@ document.addEventListener('click',async e=>{
  await poll(true);msg(cmd==='probe'?'已开始测试':'操作完成')
  }catch(err){msg(err instanceof SyntaxError?'配置格式不正确':err.message)}finally{pending=false;b.disabled=false}
 })
+let dnsState
+function dnsPage(){
+ const f=dnsState,c=f.config
+ return `<div class="bar"><h2>DNS 与广告过滤</h2><a href="/adblock" target="_blank" rel="noopener noreferrer">打开 ZTEPlus 原生过滤 ↗</a></div>
+ <p>宿主优先处理本地域名和广告过滤，随后 HomeSing 对接收到的查询进行分流。这里不会修改宿主或签名配置。</p>
+ <div id="dnsStats">${dnsStats(f)}</div>
+ <article><div class="bar"><h3>域名检测</h3><small>使用已生效的规则</small></div><div class="row"><input id="checkDomain" aria-label="测试域名" class="grow" placeholder="ad.doubleclick.net" maxlength="253">${btn('filterTest','检测')}</div>
+ <div id="verdict" role="status"></div><small>会向宿主发起 A 查询。NXDOMAIN 也可能表示域名不存在。设备范围和缓存可能影响实际结果。</small></article>
+ <div class="panel"><h3>过滤方式</h3>
+ <div class="grid">${['复用 ZTEPlus 原生过滤','HomeSing 独立过滤'].map((v,i)=>`<label class="choice"><input type="radio" name="dnsMode" id="fm${i}" ${!!i===c.Independent?'checked':''}> <b>${v}</b><p>${i?'自行维护订阅和黑白名单。可与宿主叠加，也可在宿主关闭广告过滤时单独使用。':'默认推荐。插件不加载广告库，订阅、例外和全屋拦截统计在宿主中管理。'}</p></label>`).join('')}</div>
+ <div id="independent" ${c.Independent?'':'hidden'}>
+ <h3>规则订阅</h3><p>可只使用手动名单。预设直连失败会通过第一个手动策略组重试，可能消耗套餐流量。自定义源仅直连。更新失败保留原设置。</p>
+ <div class="grid"><div>
+ <label><input type="checkbox" id="anti" ${c.Anti?'checked':''}> Anti-AD　<small>privacy-protection-tools</small></label>
+ <label><input type="checkbox" id="black" ${c.Black?'checked':''}> AdBlackDomain　<small>blackmatrix7</small></label></div>
+ <label>自动更新间隔（小时）<select id="hours">${options(['6','12','24','72'],String(c.Hours))}</select></label></div>
+ <label>自定义 HTTPS 订阅<input type="password" id="custom" autocomplete="off" placeholder="${f.custom?'已保存 · 留空不变':'https://…'}"></label>
+ ${f.custom?'<label><input type="checkbox" id="forget"> 移除已保存的自定义地址</label>':''}
+ <small>支持纯域名、Hosts、Clash 域名列表和简单的 ||域名^ 语法。仅限可信公网源，单份小于 14 MiB，总计最多 55 万条。</small>
+ <div class="grid">${[['allow','白名单',c.Allow],['deny','黑名单',c.Deny]].map(([id,label,v])=>`<label>${label}<textarea id="${id}" placeholder="每行一个域名，包含子域名" spellcheck="false">${esc((v||[]).join('\n'))}</textarea></label>`).join('')}</div>
+ <p>独立过滤优先级为白名单、黑名单、订阅。白名单无法撤销宿主拦截或分流规则中的 REJECT。</p></div>
+ <div class="row">${btn('filterApply','保存并应用','','primary')}${btn('filterCancel','还原表单')}<small>切回原生会释放订阅索引，保留表单设置。</small></div></div>
+ <div id="dnsTop">${dnsTop(f)}</div>`
+}
+function dnsStats(f){
+ const running=f.config.Independent
+ return `<div class="stats">${metric('生效模式',running?'独立':'原生')}${metric('到达插件的查询',f.seen.toLocaleString())}${metric('独立拦截',f.blocked.toLocaleString())}${metric('独立订阅规则',f.rules.toLocaleString())}</div>
+ <div class="panel"><div class="bar"><b>独立规则更新</b><span class="pill ${/失败|异常/.test(f.message)?'bad':''}">${esc(f.message||(running?'已载入':'未启用'))}</span>${running&&f.rules?btn('filterRefresh','立即更新'):''}</div>
+ ${running&&f.rules?row('上次成功 · 每 '+f.config.Hours+' 小时',time(f.updated))+row('去重前 · Anti-AD / AdBlackDomain / 自定义',f.counts.join(' / ')):''}${f.attempt?row('最近操作',time(f.attempt)):''}</div>`
+}
+function dnsTop(f){
+ return `<article><div class="bar"><h3>独立拦截排行</h3>${btn('filterReset','清零统计')}</div><p>仅在内存保留最近 512 次独立拦截，显示前 8 位。查询总数和拦截总数从启动或清零开始累计。</p>${(f.top||[]).map(x=>row(x.Name,x.Hits+' 次')).join('')||'<small>尚无独立拦截记录</small>'}</article>`
+}
+async function dnsAction(a){
+ if(a==='filterTest'){
+ const name=$('checkDomain').value.trim()||'ad.doubleclick.net'
+ const r=await request(a,{Name:name})
+ $('verdict').innerHTML=row(name,r.host)+row(r.hit?'独立拦截':'独立放行',r.reason);return
+ }
+ if(a==='filterCancel'){render();return}
+ if(a==='filterApply'){
+ const checked=id=>!!$(id)?.checked,lines=id=>$(id).value.split('\n').map(x=>x.trim()).filter(Boolean)
+ await request(a,{Filter:{Independent:checked('fm1'),Anti:checked('anti'),Black:checked('black'),Custom:$('custom').value.trim(),Forget:checked('forget'),Hours:Number($('hours').value),Allow:lines('allow'),Deny:lines('deny')}})
+ }else await request(a)
+ if(a!=='filterReset'){
+ msg('正在校验规则，成功后自动生效')
+ for(;;){
+ dnsState=await request('filterStatus')
+ $('dnsStats').innerHTML=dnsStats(dnsState)
+ if(dnsState.message!=='更新中')break
+ await new Promise(resolve=>setTimeout(resolve,1400))
+ }
+ msg(dnsState.message)
+ if(dnsState.message==='已应用'&&a==='filterApply')render()
+ }
+ await refreshDNS()
+}
+async function refreshDNS(){
+ const f=await request('filterStatus')
+ if(tab!==7||!$('dnsStats'))return
+ dnsState=f;$('dnsStats').innerHTML=dnsStats(f);$('dnsTop').innerHTML=dnsTop(f)
+}
+document.addEventListener('change',e=>{if(e.target.name==='dnsMode')$('independent').hidden=!$('fm1').checked})
+
+
 async function tick(){try{if(!pending&&!document.hidden)await poll()}catch(e){$('badge').textContent='暂时离线';msg(e.message)}finally{setTimeout(tick,2000)}}
 tick()
 

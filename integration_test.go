@@ -125,6 +125,7 @@ func TestLifecycle(t *testing.T) {
 		}
 
 	}
+	testFilterWire(t)
 	c, e := net.Dial("udp", "127.0.0.1:1168")
 	if e != nil {
 		t.Fatal(e)

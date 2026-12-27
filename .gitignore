@@ -14,3 +14,5 @@
 !/integration_test.go
 !/route_test.go
 !/build.py
+!/filter.go
+!/filter_test.go

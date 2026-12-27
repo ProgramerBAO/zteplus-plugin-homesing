@@ -187,6 +187,7 @@ func ui(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var q struct {
+		Filter                                     FilterConfig
 		CSRF, Action, Mode, URL, Raw, Name, Member string
 		Minutes                                    int
 		Source                                     Source
@@ -200,6 +201,20 @@ func ui(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	var err error
 	switch q.Action {
+	case "filterStatus", "filterReset":
+		json.NewEncoder(w).Encode(filterStatus(q.Action == "filterReset"))
+		return
+	case "filterApply", "filterRefresh":
+		err = beginFilter(q.Filter, q.Action == "filterRefresh", false)
+	case "filterTest":
+		d := cleanName(q.Name)
+		if d == "" {
+			err = invalid
+			break
+		}
+		why, hit := current.Load().lookup(d)
+		json.NewEncoder(w).Encode(obj{"reason": why, "hit": hit, "host": hostProbe(d)})
+		return
 	case "status":
 		snapshot(w)
 		return
